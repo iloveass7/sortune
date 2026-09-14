@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+/*
+ * Tailwind v4 defaults `dark:` to the OS-level `prefers-color-scheme` media
+ * query. This app toggles theme by adding a `.dark` class to <html> via
+ * next-themes, so without this line any `dark:` utility silently ignores
+ * the in-app toggle and instead follows the device's system setting. That
+ * mismatch (e.g. phone set to dark, app toggle set to light) is what made
+ * light mode look broken: light-mode tokens applied everywhere except the
+ * spots still using raw `dark:` utilities, which kept their dark styling.
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --canvas: #ffffff;
+  --surface: #f6f6f6;
+  --surface-hover: #ececec;
+  --surface-glass: rgba(255, 255, 255, 0.74);
+  --ink: #121212;
+  --muted: #6a6a6a;
+  --line: rgba(18, 18, 18, 0.12);
+  --accent: #1db954;
+  --accent-hover: #1ed760;
+  --card-a: #e8f7ee;
+  --card-b: #eaf3ff;
+  --card-c: #fff3d6;
+  --vinyl-a: #070807;
+  --vinyl-b: #1db954;
+  --vinyl-c: #171717;
+  --vignette: rgba(0, 0, 0, 0.08);
+  --ring-line: rgba(0, 0, 0, 0.1);
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-jetbrains-mono);
+}
+
+.dark {
+  --canvas: #121212;
+  --surface: #181818;
+  --surface-hover: #282828;
+  --surface-glass: rgba(18, 18, 18, 0.72);
+  --ink: #ffffff;
+  --muted: #b3b3b3;
+  --line: rgba(255, 255, 255, 0.12);
+  --accent: #1ed760;
+  --accent-hover: #1db954;
+  --card-a: rgba(29, 185, 84, 0.16);
+  --card-b: rgba(234, 243, 255, 0.1);
+  --card-c: rgba(255, 243, 214, 0.12);
+  --vinyl-a: #0b0f0c;
+  --vinyl-b: #1ed760;
+  --vinyl-c: #1db954;
+  --vignette: rgba(0, 0, 0, 0.45);
+  --ring-line: rgba(255, 255, 255, 0.1);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-inter), Arial, Helvetica, sans-serif;
+  transition:
+    background-color 400ms ease,
+    color 400ms ease;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  /* Browsers derive native form-control text/background from color-scheme
+     rather than inheriting `color` from ancestors, which is what let inputs
+     and <select> dropdowns render with mismatched (sometimes invisible)
+     text in light mode on some browsers/webviews. Pin them to our own
+     tokens explicitly so they never depend on that heuristic. */
+  color: var(--ink);
+  background-color: transparent;
+}
+
+option {
+  color: var(--ink);
+  background-color: var(--canvas);
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+::selection {
+  background: var(--accent);
+  color: #06100a;
+}
+
+/* Note: the vinyl's continuous spin is driven by Framer Motion in JS
+   (liquid-vinyl.tsx), not CSS @keyframes, and is deliberately kept outside
+   this reduced-motion block — it's ambient background atmosphere, not
+   content-bearing motion, so it always spins regardless of this setting. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.001ms !important;
+  }
+}

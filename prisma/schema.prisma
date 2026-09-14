@@ -1,0 +1,167 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model AppUser {
+  id                 String    @id
+  displayName        String?   @map("display_name")
+  accessToken        String    @map("access_token")
+  refreshToken       String    @map("refresh_token")
+  tokenExpiresAt     DateTime  @map("token_expires_at") @db.Timestamptz(6)
+  lastLikedSyncAt    DateTime? @map("last_liked_sync_at") @db.Timestamptz(6)
+  lastPlaylistSyncAt DateTime? @map("last_playlist_sync_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  likedTracks    LikedTrack[]
+  playlists      Playlist[]
+  rules          Rule[]
+  automationLogs AutomationLog[]
+  exclusions     Exclusion[]
+
+  @@map("users")
+}
+
+model Artist {
+  id              String    @id
+  name            String
+  genres          Json      @default("[]")
+  languageTag     String?   @map("language_tag")
+  languageSource  String?   @map("language_source")
+  lastfmTags      Json?     @map("lastfm_tags")
+  catalogSyncedAt DateTime? @map("catalog_synced_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trackArtists TrackArtist[]
+
+  @@map("artists")
+}
+
+model Track {
+  id          String    @id
+  name        String
+  isrc        String?
+  albumName   String?   @map("album_name")
+  releaseDate DateTime? @map("release_date") @db.Date
+  durationMs  Int?      @map("duration_ms")
+  explicit    Boolean   @default(false)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trackArtists   TrackArtist[]
+  likedTracks    LikedTrack[]
+  playlistTracks PlaylistTrack[]
+  automationLogs AutomationLog[]
+  exclusions     Exclusion[]
+
+  @@index([isrc], map: "idx_tracks_isrc")
+  @@map("tracks")
+}
+
+model TrackArtist {
+  trackId  String @map("track_id")
+  artistId String @map("artist_id")
+  role     String @default("primary")
+
+  track  Track  @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  artist Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, artistId])
+  @@index([artistId], map: "idx_track_artists_artist")
+  @@map("track_artists")
+}
+
+model LikedTrack {
+  userId  String   @map("user_id")
+  trackId String   @map("track_id")
+  addedAt DateTime @map("added_at") @db.Timestamptz(6)
+
+  user  AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track Track   @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@id([userId, trackId])
+  @@index([userId, addedAt], map: "idx_liked_tracks_added_at")
+  @@map("liked_tracks")
+}
+
+model Playlist {
+  id           String   @id
+  userId       String   @map("user_id")
+  name         String
+  isAppManaged Boolean  @default(false) @map("is_app_managed")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rules          Rule[]
+  playlistTracks PlaylistTrack[]
+  exclusions     Exclusion[]
+
+  @@map("playlists")
+}
+
+model Rule {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id")
+  tagType          String   @map("tag_type")
+  tagValue         String   @map("tag_value")
+  targetPlaylistId String   @map("target_playlist_id")
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user             AppUser         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetPlaylist   Playlist        @relation(fields: [targetPlaylistId], references: [id], onDelete: Cascade)
+  playlistTracks   PlaylistTrack[]
+
+  @@map("rules")
+}
+
+model PlaylistTrack {
+  playlistId String   @map("playlist_id")
+  trackId    String   @map("track_id")
+  source     String
+  ruleId     String?  @map("rule_id") @db.Uuid
+  addedAt    DateTime @default(now()) @map("added_at") @db.Timestamptz(6)
+
+  playlist Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  track    Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  rule     Rule?    @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+
+  @@id([playlistId, trackId])
+  @@index([trackId], map: "idx_playlist_tracks_track")
+  @@map("playlist_tracks")
+}
+
+model AutomationLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id")
+  trackId        String   @map("track_id")
+  matchedRuleIds Json     @default("[]") @map("matched_rule_ids")
+  playlistsAdded Json     @default("[]") @map("playlists_added")
+  acknowledged   Boolean  @default(false)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user  AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track Track   @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@index([userId, acknowledged], map: "idx_automation_log_unread")
+  @@map("automation_log")
+}
+
+model Exclusion {
+  userId     String   @map("user_id")
+  trackId    String   @map("track_id")
+  playlistId String   @map("playlist_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user     AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track    Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  playlist Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+
+  @@id([userId, trackId, playlistId])
+  @@map("exclusions")
+}
