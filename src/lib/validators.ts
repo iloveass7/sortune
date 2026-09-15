@@ -1,14 +1,22 @@
 import { z } from "zod";
+import { parseYearTagValue } from "@/lib/rule-matching";
 
 export const searchQuerySchema = z.object({
   q: z.string().trim().min(2).max(80),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+  offset: z.coerce.number().int().min(0).max(950).optional(),
 });
 
-export const ruleSchema = z.object({
-  tagType: z.enum(["language", "genre"]),
-  tagValue: z.string().trim().min(1).max(64),
-  targetPlaylistId: z.string().trim().min(1).max(128),
-});
+export const ruleSchema = z
+  .object({
+    tagType: z.enum(["language", "genre", "year"]),
+    tagValue: z.string().trim().min(1).max(64),
+    targetPlaylistId: z.string().trim().min(1).max(128),
+  })
+  .refine(
+    (rule) => rule.tagType !== "year" || parseYearTagValue(rule.tagValue) !== null,
+    { message: "Invalid year rule value", path: ["tagValue"] },
+  );
 
 export const notificationActionSchema = z.object({
   id: z.string().uuid(),
@@ -46,6 +54,10 @@ export const removeTracksSchema = z.object({
 
 export const likeTracksSchema = z.object({
   tracks: z.array(trackInputSchema).min(1).max(50),
+});
+
+export const artistsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(1000).optional(),
 });
 
 export const likedTrackFilterSchema = z.object({

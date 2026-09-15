@@ -127,14 +127,19 @@ export type SpotifySearchTrack = {
   external_ids?: { isrc?: string };
 };
 
-export async function searchTracks(accessToken: string, query: string) {
+export async function searchTracks(
+  accessToken: string,
+  query: string,
+  options?: { limit?: number; offset?: number },
+) {
   const params = new URLSearchParams({
     q: query,
     type: "track",
-    limit: "10",
+    limit: String(options?.limit ?? 20),
+    offset: String(options?.offset ?? 0),
   });
 
-  return spotifyFetch<{ tracks: { items: SpotifySearchTrack[] } }>(
+  return spotifyFetch<{ tracks: { items: SpotifySearchTrack[]; total: number; limit: number; offset: number } }>(
     accessToken,
     `/search?${params}`,
   );

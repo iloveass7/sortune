@@ -6,6 +6,70 @@ import { addTracksSchema, removeTracksSchema } from "@/lib/validators";
 import { addTracksToPlaylist, getValidAccessToken, removeTracksFromPlaylist } from "@/lib/spotify";
 import { cacheTracks } from "@/lib/track-cache";
 
+// This route previously only exported POST/DELETE — there was no GET here
+// at all, so clicking a playlist to view its tracks had nowhere to land
+// (a 405). Mirrors the liked-tracks GET's response shape so the frontend
+// can render both with the same track-list component.
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const session = await getServerSession(authOptions);
+  if (!session?.spotifyUserId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { id: playlistId } = await params;
+  const playlist = await prisma.playlist.findFirst({
+    where: { id: playlistId, userId: session.spotifyUserId },
+  });
+  if (!playlist) {
+    return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
+  }
+
+  const limit = Math.min(Math.max(Number(request.nextUrl.searchParams.get("limit")) || 100, 1), 500);
+  const offset = Math.max(Number(request.nextUrl.searchParams.get("offset")) || 0, 0);
+
+  const [rows, total] = await Promise.all([
+    prisma.playlistTrack.findMany({
+      where: { playlistId },
+      include: {
+        track: {
+          include: { trackArtists: { include: { artist: true }, orderBy: { role: "asc" } } },
+        },
+      },
+      orderBy: { addedAt: "desc" },
+      take: limit,
+      skip: offset,
+    }),
+    prisma.playlistTrack.count({ where: { playlistId } }),
+  ]);
+
+  const formatted = rows.map((pt) => ({
+    id: pt.track.id,
+    name: pt.track.name,
+    isrc: pt.track.isrc,
+    albumName: pt.track.albumName,
+    releaseDate: pt.track.releaseDate,
+    durationMs: pt.track.durationMs,
+    explicit: pt.track.explicit,
+    addedAt: pt.addedAt,
+    source: pt.source,
+    artists: pt.track.trackArtists.map((ta) => ({
+      id: ta.artist.id,
+      name: ta.artist.name,
+      role: ta.role,
+      languageTag: ta.artist.languageTag,
+      genres: ta.artist.genres,
+    })),
+    primaryArtist:
+      pt.track.trackArtists.find((ta) => ta.role === "primary")?.artist ??
+      pt.track.trackArtists[0]?.artist,
+  }));
+
+  return NextResponse.json({ tracks: formatted, total });
+}
+
 // how_it_works.md §5/§6: adding a real song to a real playlist — whether
 // picked from the filter builder (already-liked songs) or from full-catalog
 // search — previously had nowhere to land. This is that endpoint.

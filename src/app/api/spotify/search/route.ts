@@ -7,6 +7,8 @@ import { searchQuerySchema } from "@/lib/validators";
 export async function GET(request: NextRequest) {
   const parsed = searchQuerySchema.safeParse({
     q: request.nextUrl.searchParams.get("q"),
+    limit: request.nextUrl.searchParams.get("limit") ?? undefined,
+    offset: request.nextUrl.searchParams.get("offset") ?? undefined,
   });
 
   if (!parsed.success) {
@@ -26,6 +28,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Could not get a valid Spotify access token" }, { status: 400 });
   }
 
-  const results = await searchTracks(accessToken, parsed.data.q);
-  return NextResponse.json(results.tracks.items);
+  const { q, limit = 20, offset = 0 } = parsed.data;
+  const results = await searchTracks(accessToken, q, { limit, offset });
+  return NextResponse.json({
+    items: results.tracks.items,
+    total: results.tracks.total,
+    limit,
+    offset,
+  });
 }

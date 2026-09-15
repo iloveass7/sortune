@@ -1,14 +1,20 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { artistsQuerySchema } from "@/lib/validators";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions);
 
   if (!session?.spotifyUserId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const parsed = artistsQuerySchema.safeParse(
+    Object.fromEntries(request.nextUrl.searchParams.entries()),
+  );
+  const limit = parsed.success && parsed.data.limit ? parsed.data.limit : 100;
 
   const artists = await prisma.$queryRaw`
     SELECT
@@ -25,8 +31,13 @@ export async function GET() {
       AND ta.role = 'primary'
     GROUP BY a.id, a.name, a.genres, a.language_tag, a.language_source
     ORDER BY "likedCount" DESC
-    LIMIT 100
+    LIMIT ${limit}
   `;
 
-  return NextResponse.json({ artists });
+  const safeArtists = (artists as Record<string, unknown>[]).map((a) => ({
+    ...a,
+    likedCount: typeof a.likedCount === "bigint" ? Number(a.likedCount) : a.likedCount,
+  }));
+
+  return NextResponse.json({ artists: safeArtists });
 }

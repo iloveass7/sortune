@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { hasDatabaseConfig } from "@/lib/env";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { suggestLanguageFromGenres, getLastfmTags } from "@/lib/language-tagging";
+import { ruleMatchesTrack, releaseYearFromDate } from "@/lib/rule-matching";
 import {
   getValidAccessToken,
   fetchLikedTracksSince,
@@ -77,10 +78,15 @@ export async function syncUser(userId: string): Promise<UserSyncResult> {
   const allArtistIds = [...artistNameById.keys()];
   const existingArtists = await prisma.artist.findMany({
     where: { id: { in: allArtistIds } },
-    select: { id: true },
+    select: { id: true, catalogSyncedAt: true },
   });
   const existingArtistIds = new Set(existingArtists.map((a) => a.id));
   const newArtistIds = allArtistIds.filter((id) => !existingArtistIds.has(id));
+  // Artists we've seen before but never successfully tagged (e.g. the first
+  // attempt hit a rate limit, or they were cached before tagging existed at
+  // all) — worth retrying on every sync they show up in, otherwise they'd
+  // stay untagged forever and silently fail every language/genre rule.
+  const untaggedExistingArtistIds = existingArtists.filter((a) => !a.catalogSyncedAt).map((a) => a.id);
 
   await prisma.$transaction([
     prisma.track.createMany({ data: [...trackRows.values()], skipDuplicates: true }),
@@ -96,9 +102,10 @@ export async function syncUser(userId: string): Promise<UserSyncResult> {
   });
   await prisma.likedTrack.createMany({ data: likedTrackRows, skipDuplicates: true });
 
-  // --- 3. Genre fetch + language tagging for artists we've never seen before ------
-  if (newArtistIds.length > 0) {
-    const fullArtists = await getArtistsBulk(accessToken, newArtistIds);
+  // --- 3. Genre fetch + language tagging for new AND previously-untagged artists --
+  const artistsNeedingTags = [...new Set([...newArtistIds, ...untaggedExistingArtistIds])];
+  if (artistsNeedingTags.length > 0) {
+    const fullArtists = await getArtistsBulk(accessToken, artistsNeedingTags);
     await mapWithConcurrency(fullArtists, 5, async (artist) => {
       let languageTag = suggestLanguageFromGenres(artist.genres);
       let lastfmTags: string[] = [];
@@ -168,6 +175,14 @@ async function runAutoSortRules(args: {
   });
   const artistById = new Map(artistTags.map((a) => [a.id, a]));
 
+  // Year rules need each track's release year, which live entirely on the
+  // track row (not the artist), so it's fetched alongside artist tags here.
+  const trackRows = await prisma.track.findMany({
+    where: { id: { in: trackIds } },
+    select: { id: true, releaseDate: true },
+  });
+  const releaseYearByTrack = new Map(trackRows.map((t) => [t.id, releaseYearFromDate(t.releaseDate)]));
+
   const exclusions = await prisma.exclusion.findMany({
     where: { userId, trackId: { in: trackIds } },
   });
@@ -178,19 +193,11 @@ async function runAutoSortRules(args: {
 
   for (const trackId of trackIds) {
     const artistId = primaryArtistByTrack.get(trackId);
-    if (!artistId) continue;
-    const artist = artistById.get(artistId);
-    if (!artist) continue;
-
-    const genres = Array.isArray(artist.genres) ? (artist.genres as string[]) : [];
+    const artist = artistId ? artistById.get(artistId) ?? null : null;
+    const releaseYear = releaseYearByTrack.get(trackId) ?? null;
 
     for (const rule of rules) {
-      const matched =
-        rule.tagType === "language"
-          ? artist.languageTag?.toLowerCase() === rule.tagValue.toLowerCase()
-          : genres.some((g) => g.toLowerCase().includes(rule.tagValue.toLowerCase()));
-
-      if (!matched) continue;
+      if (!ruleMatchesTrack(rule, artist, releaseYear)) continue;
       if (excludedPairs.has(`${trackId}:${rule.targetPlaylistId}`)) continue;
 
       const entry = matchesByTrack.get(trackId) ?? { ruleIds: new Set(), playlistIds: new Set() };
@@ -255,6 +262,160 @@ async function runAutoSortRules(args: {
   }
 
   return automationLogRows.length;
+}
+
+export type BackfillResult = {
+  added: number;
+  error?: string;
+};
+
+/**
+ * Applies a single rule against tracks the user already had liked *before*
+ * the rule existed. This is the piece that was missing entirely: creating a
+ * rule only ever affected future syncs, so "make a rule, nothing happens to
+ * my existing library" was working exactly as (badly) coded. Called once,
+ * right after a rule is created.
+ */
+export async function backfillRuleForUser(
+  userId: string,
+  rule: { id: string; tagType: string; tagValue: string; targetPlaylistId: string },
+): Promise<BackfillResult> {
+  const accessToken = await getValidAccessToken(userId);
+  if (!accessToken) {
+    return { added: 0, error: "Could not get a valid Spotify access token." };
+  }
+
+  const likedTracks = await prisma.likedTrack.findMany({
+    where: { userId },
+    select: {
+      trackId: true,
+      track: {
+        select: {
+          id: true,
+          releaseDate: true,
+          trackArtists: {
+            where: { role: "primary" },
+            take: 1,
+            select: { artist: { select: { id: true, languageTag: true, genres: true, catalogSyncedAt: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  if (likedTracks.length === 0) return { added: 0 };
+
+  // Language/genre rules can only match artists that have actually been
+  // tagged. Rather than let a rule silently match nothing just because an
+  // artist's tagging attempt failed or predates the feature, retag anyone
+  // untagged among the user's own liked-track artists before evaluating —
+  // same tagging logic sync uses, just scoped to what this rule needs.
+  if (rule.tagType !== "year") {
+    const untaggedArtistIds = [
+      ...new Set(
+        likedTracks
+          .map((lt) => lt.track.trackArtists[0]?.artist)
+          .filter((a): a is NonNullable<typeof a> => Boolean(a) && !a!.catalogSyncedAt)
+          .map((a) => a.id),
+      ),
+    ];
+
+    if (untaggedArtistIds.length > 0) {
+      const fullArtists = await getArtistsBulk(accessToken, untaggedArtistIds);
+      await mapWithConcurrency(fullArtists, 5, async (artist) => {
+        let languageTag = suggestLanguageFromGenres(artist.genres);
+        let lastfmTags: string[] = [];
+
+        if (!languageTag && artist.genres.length === 0) {
+          lastfmTags = await getLastfmTags(artist.name);
+          languageTag = suggestLanguageFromGenres(lastfmTags);
+        }
+
+        await prisma.artist.update({
+          where: { id: artist.id },
+          data: {
+            genres: artist.genres,
+            languageTag: languageTag ?? undefined,
+            languageSource: languageTag ? "auto" : undefined,
+            lastfmTags: lastfmTags.length ? lastfmTags : undefined,
+            catalogSyncedAt: new Date(),
+          },
+        });
+      });
+
+      // Re-read the (now-tagged) artists rather than trying to patch the
+      // in-memory rows by hand — a handful of extra reads, at this app's
+      // scale, beats a second place where tagging results could drift.
+      const refreshed = await prisma.artist.findMany({
+        where: { id: { in: untaggedArtistIds } },
+        select: { id: true, languageTag: true, genres: true },
+      });
+      const refreshedById = new Map(refreshed.map((a) => [a.id, a]));
+      for (const lt of likedTracks) {
+        const artist = lt.track.trackArtists[0]?.artist;
+        if (artist && refreshedById.has(artist.id)) {
+          Object.assign(artist, refreshedById.get(artist.id));
+        }
+      }
+    }
+  }
+
+  const [exclusions, alreadyInPlaylist] = await Promise.all([
+    prisma.exclusion.findMany({ where: { userId, playlistId: rule.targetPlaylistId } }),
+    prisma.playlistTrack.findMany({
+      where: { playlistId: rule.targetPlaylistId },
+      select: { trackId: true },
+    }),
+  ]);
+  const excludedTrackIds = new Set(exclusions.map((e) => e.trackId));
+  const alreadyAddedTrackIds = new Set(alreadyInPlaylist.map((p) => p.trackId));
+
+  const matchedTrackIds: string[] = [];
+  for (const lt of likedTracks) {
+    const trackId = lt.trackId;
+    if (excludedTrackIds.has(trackId) || alreadyAddedTrackIds.has(trackId)) continue;
+
+    const artist = lt.track.trackArtists[0]?.artist ?? null;
+    const releaseYear = releaseYearFromDate(lt.track.releaseDate);
+    if (ruleMatchesTrack(rule, artist, releaseYear)) {
+      matchedTrackIds.push(trackId);
+    }
+  }
+
+  if (matchedTrackIds.length === 0) return { added: 0 };
+
+  try {
+    await addTracksToPlaylist(
+      accessToken,
+      rule.targetPlaylistId,
+      matchedTrackIds.map((id) => `spotify:track:${id}`),
+    );
+  } catch {
+    return { added: 0, error: "Couldn't add matching songs to the playlist on Spotify." };
+  }
+
+  await prisma.$transaction([
+    prisma.playlistTrack.createMany({
+      data: matchedTrackIds.map((trackId) => ({
+        playlistId: rule.targetPlaylistId,
+        trackId,
+        source: "automation",
+        ruleId: rule.id,
+      })),
+      skipDuplicates: true,
+    }),
+    prisma.automationLog.createMany({
+      data: matchedTrackIds.map((trackId) => ({
+        userId,
+        trackId,
+        matchedRuleIds: [rule.id],
+        playlistsAdded: [rule.targetPlaylistId],
+      })),
+    }),
+    prisma.playlist.update({ where: { id: rule.targetPlaylistId }, data: { updatedAt: new Date() } }),
+  ]);
+
+  return { added: matchedTrackIds.length };
 }
 
 export async function syncAllUsers(): Promise<SyncSummary> {

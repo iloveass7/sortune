@@ -71,3 +71,48 @@ export async function getLastfmTags(artistName: string): Promise<string[]> {
     return [];
   }
 }
+
+export type ResolvedArtistTags = {
+  genres: string[];
+  languageTag: string | null;
+  languageSource: "auto" | null;
+  lastfmTags: string[];
+};
+
+/**
+ * Single place that decides an artist's genres/language/Last.fm tags, used
+ * by every code path that tags an artist (initial sync, search-triggered
+ * caching, and rule-creation backfill). Previously each of those three
+ * places re-implemented this slightly differently — one of them (sync.ts)
+ * did `artist.genres.length` with no guard, which crashed the whole
+ * request the moment Spotify's artist object stopped reliably including
+ * `genres` (see spotify.ts's getArtistsBulk comment). Centralizing it here
+ * means there's exactly one spot to get this right, and `rawGenres` is
+ * defensively treated as "might not be an array" rather than trusted.
+ *
+ * Spotify's February 2026 API changes mean `rawGenres` is realistically
+ * empty most of the time now, so Last.fm has effectively become the
+ * primary genre/language signal rather than a rare fallback.
+ */
+export async function resolveArtistTags(
+  artistName: string,
+  rawGenres: unknown,
+): Promise<ResolvedArtistTags> {
+  const genres = Array.isArray(rawGenres) ? (rawGenres as string[]) : [];
+  let languageTag = suggestLanguageFromGenres(genres);
+  let lastfmTags: string[] = [];
+
+  if (genres.length === 0) {
+    lastfmTags = await getLastfmTags(artistName);
+    if (!languageTag) {
+      languageTag = suggestLanguageFromGenres(lastfmTags);
+    }
+  }
+
+  return {
+    genres,
+    languageTag,
+    languageSource: languageTag ? "auto" : null,
+    lastfmTags,
+  };
+}
