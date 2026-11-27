@@ -132,10 +132,14 @@ export async function searchTracks(
   query: string,
   options?: { limit?: number; offset?: number },
 ) {
+  // Spotify's February 2026 migration cut /search's max `limit` from 50 to
+  // 10 (confirmed by multiple third-party trackers of that migration) —
+  // anything above 10 gets rejected outright with a 400 "Invalid limit".
+  const limit = Math.min(options?.limit ?? 10, 10);
   const params = new URLSearchParams({
     q: query,
     type: "track",
-    limit: String(options?.limit ?? 20),
+    limit: String(limit),
     offset: String(options?.offset ?? 0),
   });
 
@@ -148,7 +152,7 @@ export async function searchTracks(
 export type SpotifyArtistFull = {
   id: string;
   name: string;
-  genres: string[];
+  genres?: string[];
 };
 
 /**
@@ -159,6 +163,11 @@ export type SpotifyArtistFull = {
  * instead. Slower than one batched call, but it's what's available now;
  * the function's signature/output is unchanged so callers don't need to
  * know the difference.
+ *
+ * That same migration also stopped reliably returning `genres` on the
+ * artist object (several third-party trackers of the migration confirm
+ * it), so `genres` is normalized to `[]` here rather than left `undefined`
+ * — every caller can keep assuming it's always an array.
  */
 export async function getArtistsBulk(accessToken: string, ids: string[]) {
   const results = await mapWithConcurrency(ids, 5, async (id) => {
@@ -168,7 +177,9 @@ export async function getArtistsBulk(accessToken: string, ids: string[]) {
       return null;
     }
   });
-  return results.filter((a): a is SpotifyArtistFull => a !== null);
+  return results
+    .filter((a): a is SpotifyArtistFull => a !== null)
+    .map((a) => ({ ...a, genres: Array.isArray(a.genres) ? a.genres : [] }));
 }
 
 export async function getMe(accessToken: string) {

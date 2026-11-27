@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
-import { suggestLanguageFromGenres } from "@/lib/language-tagging";
+import { resolveArtistTags } from "@/lib/language-tagging";
 import { getArtistsBulk } from "@/lib/spotify";
 import type { z } from "zod";
 import type { trackInputSchema } from "@/lib/validators";
@@ -62,14 +62,22 @@ export async function cacheTracks(tracks: TrackInput[], accessToken?: string) {
 
   if (accessToken && newArtistIds.length > 0) {
     const fullArtists = await getArtistsBulk(accessToken, newArtistIds);
+    // Was calling suggestLanguageFromGenres directly on artist.genres, which
+    // is realistically empty post-Feb-2026 (see spotify.ts's getArtistsBulk
+    // comment) — this is the one artist-tagging path that skipped the
+    // Last.fm fallback resolveArtistTags exists for, so any artist first
+    // seen via search-add or rule backfill (rather than regular sync)
+    // silently never got a language tag or lastfmTags, which in turn starved
+    // genre-rule matching (rule-matching.ts reads artist.lastfmTags too).
     await mapWithConcurrency(fullArtists, 5, async (artist) => {
-      const languageTag = suggestLanguageFromGenres(artist.genres);
+      const resolved = await resolveArtistTags(artist.name, artist.genres);
       await prisma.artist.update({
         where: { id: artist.id },
         data: {
-          genres: artist.genres,
-          languageTag: languageTag ?? undefined,
-          languageSource: languageTag ? "auto" : undefined,
+          genres: resolved.genres,
+          languageTag: resolved.languageTag ?? undefined,
+          languageSource: resolved.languageSource ?? undefined,
+          lastfmTags: resolved.lastfmTags.length ? resolved.lastfmTags : undefined,
           catalogSyncedAt: new Date(),
         },
       });

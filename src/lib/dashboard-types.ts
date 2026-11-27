@@ -37,6 +37,7 @@ export type DashboardTopTrack = {
   id: string;
   name: string;
   album: string;
+  albumImageUrl: string | null;
   durationMs: number;
   artistName: string;
 };

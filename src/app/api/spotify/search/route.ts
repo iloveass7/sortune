@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Could not get a valid Spotify access token" }, { status: 400 });
   }
 
-  const { q, limit = 20, offset = 0 } = parsed.data;
+  const { q, limit = 10, offset = 0 } = parsed.data;
   const results = await searchTracks(accessToken, q, { limit, offset });
   return NextResponse.json({
     items: results.tracks.items,

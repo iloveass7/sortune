@@ -86,7 +86,8 @@ export async function GET(request: NextRequest) {
     const matchesGenre = (lt: (typeof tracksRaw)[number]) => {
       const primary = lt.track.trackArtists.find((ta) => ta.role === "primary") ?? lt.track.trackArtists[0];
       const genres = Array.isArray(primary?.artist.genres) ? (primary.artist.genres as string[]) : [];
-      return genres.some((g) => g.toLowerCase().includes(needle));
+      const lastfmTags = Array.isArray(primary?.artist.lastfmTags) ? (primary.artist.lastfmTags as string[]) : [];
+      return [...genres, ...lastfmTags].some((g) => g.toLowerCase().includes(needle));
     };
     const filtered = tracksRaw.filter(matchesGenre);
     total = filtered.length;

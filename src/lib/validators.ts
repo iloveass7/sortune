@@ -7,9 +7,14 @@ export const searchQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(950).optional(),
 });
 
+// "genre" was dropped as a creatable rule type — Spotify's artist genres
+// are realistically empty post-Feb-2026 (see spotify.ts), so genre rules
+// mostly matched nothing or matched on thin Last.fm-tag substrings. Existing
+// genre rules from before this change still evaluate fine (ruleMatchesTrack
+// still handles "genre"); this just stops new ones from being created.
 export const ruleSchema = z
   .object({
-    tagType: z.enum(["language", "genre", "year"]),
+    tagType: z.enum(["language", "year"]),
     tagValue: z.string().trim().min(1).max(64),
     targetPlaylistId: z.string().trim().min(1).max(128),
   })

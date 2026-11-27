@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/lib/db";
 import { hasDatabaseConfig } from "@/lib/env";
 import { mapWithConcurrency } from "@/lib/concurrency";
-import { suggestLanguageFromGenres, getLastfmTags } from "@/lib/language-tagging";
+import { resolveArtistTags } from "@/lib/language-tagging";
 import { ruleMatchesTrack, releaseYearFromDate } from "@/lib/rule-matching";
 import {
   getValidAccessToken,
@@ -107,24 +107,22 @@ export async function syncUser(userId: string): Promise<UserSyncResult> {
   if (artistsNeedingTags.length > 0) {
     const fullArtists = await getArtistsBulk(accessToken, artistsNeedingTags);
     await mapWithConcurrency(fullArtists, 5, async (artist) => {
-      let languageTag = suggestLanguageFromGenres(artist.genres);
-      let lastfmTags: string[] = [];
-
-      if (!languageTag && artist.genres.length === 0) {
-        lastfmTags = await getLastfmTags(artist.name);
-        languageTag = suggestLanguageFromGenres(lastfmTags);
+      try {
+        const tags = await resolveArtistTags(artist.name, artist.genres);
+        await prisma.artist.update({
+          where: { id: artist.id },
+          data: {
+            genres: tags.genres,
+            languageTag: tags.languageTag ?? undefined,
+            languageSource: tags.languageSource ?? undefined,
+            lastfmTags: tags.lastfmTags.length ? tags.lastfmTags : undefined,
+            catalogSyncedAt: new Date(),
+          },
+        });
+      } catch {
+        // Leave catalogSyncedAt unset so this artist gets retried on the
+        // next sync/backfill rather than silently failing the whole batch.
       }
-
-      await prisma.artist.update({
-        where: { id: artist.id },
-        data: {
-          genres: artist.genres,
-          languageTag: languageTag ?? undefined,
-          languageSource: languageTag ? "auto" : undefined,
-          lastfmTags: lastfmTags.length ? lastfmTags : undefined,
-          catalogSyncedAt: new Date(),
-        },
-      });
     });
   }
 
@@ -171,7 +169,7 @@ async function runAutoSortRules(args: {
   const primaryArtistIds = [...new Set(primaryArtistByTrack.values())];
   const artistTags = await prisma.artist.findMany({
     where: { id: { in: primaryArtistIds } },
-    select: { id: true, languageTag: true, genres: true },
+    select: { id: true, languageTag: true, genres: true, lastfmTags: true },
   });
   const artistById = new Map(artistTags.map((a) => [a.id, a]));
 
@@ -296,7 +294,11 @@ export async function backfillRuleForUser(
           trackArtists: {
             where: { role: "primary" },
             take: 1,
-            select: { artist: { select: { id: true, languageTag: true, genres: true, catalogSyncedAt: true } } },
+            select: {
+              artist: {
+                select: { id: true, name: true, languageTag: true, genres: true, lastfmTags: true, catalogSyncedAt: true },
+              },
+            },
           },
         },
       },
@@ -323,24 +325,22 @@ export async function backfillRuleForUser(
     if (untaggedArtistIds.length > 0) {
       const fullArtists = await getArtistsBulk(accessToken, untaggedArtistIds);
       await mapWithConcurrency(fullArtists, 5, async (artist) => {
-        let languageTag = suggestLanguageFromGenres(artist.genres);
-        let lastfmTags: string[] = [];
-
-        if (!languageTag && artist.genres.length === 0) {
-          lastfmTags = await getLastfmTags(artist.name);
-          languageTag = suggestLanguageFromGenres(lastfmTags);
+        try {
+          const tags = await resolveArtistTags(artist.name, artist.genres);
+          await prisma.artist.update({
+            where: { id: artist.id },
+            data: {
+              genres: tags.genres,
+              languageTag: tags.languageTag ?? undefined,
+              languageSource: tags.languageSource ?? undefined,
+              lastfmTags: tags.lastfmTags.length ? tags.lastfmTags : undefined,
+              catalogSyncedAt: new Date(),
+            },
+          });
+        } catch {
+          // Same reasoning as sync's tagging pass: leave it untagged so it
+          // gets retried later instead of failing rule creation outright.
         }
-
-        await prisma.artist.update({
-          where: { id: artist.id },
-          data: {
-            genres: artist.genres,
-            languageTag: languageTag ?? undefined,
-            languageSource: languageTag ? "auto" : undefined,
-            lastfmTags: lastfmTags.length ? lastfmTags : undefined,
-            catalogSyncedAt: new Date(),
-          },
-        });
       });
 
       // Re-read the (now-tagged) artists rather than trying to patch the
@@ -348,7 +348,7 @@ export async function backfillRuleForUser(
       // scale, beats a second place where tagging results could drift.
       const refreshed = await prisma.artist.findMany({
         where: { id: { in: untaggedArtistIds } },
-        select: { id: true, languageTag: true, genres: true },
+        select: { id: true, languageTag: true, genres: true, lastfmTags: true },
       });
       const refreshedById = new Map(refreshed.map((a) => [a.id, a]));
       for (const lt of likedTracks) {

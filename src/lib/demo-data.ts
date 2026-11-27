@@ -9,10 +9,10 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
   lastSync: null,
   topArtistName: "Tame Impala",
   topTracks: [
-    { id: "demo-1", name: "Borderline", album: "The Slow Rush", durationMs: 248_000, artistName: "Tame Impala" },
-    { id: "demo-2", name: "The Less I Know The Better", album: "Currents", durationMs: 216_000, artistName: "Tame Impala" },
-    { id: "demo-3", name: "Let It Happen", album: "Currents", durationMs: 467_000, artistName: "Tame Impala" },
-    { id: "demo-4", name: "Feels Like We Only Go Backwards", album: "Lonerism", durationMs: 192_000, artistName: "Tame Impala" },
+    { id: "demo-1", name: "Borderline", album: "The Slow Rush", albumImageUrl: null, durationMs: 248_000, artistName: "Tame Impala" },
+    { id: "demo-2", name: "The Less I Know The Better", album: "Currents", albumImageUrl: null, durationMs: 216_000, artistName: "Tame Impala" },
+    { id: "demo-3", name: "Let It Happen", album: "Currents", albumImageUrl: null, durationMs: 467_000, artistName: "Tame Impala" },
+    { id: "demo-4", name: "Feels Like We Only Go Backwards", album: "Lonerism", albumImageUrl: null, durationMs: 192_000, artistName: "Tame Impala" },
   ],
   stats: { likedSongs: 1842, playlists: 34, activeRules: 12, unreadNotifications: 3 },
   topArtists: [
